@@ -3735,14 +3735,15 @@ function vAjustes(){
     if(!U.unsub) U.unsub = PA.listarUsuarios((l, err)=>{ U.lista = l; U.err = err||''; render(); });
     if(!U.rolesUnsub) U.rolesUnsub = PA.listarRoles((r, err)=>{ if(r) U.roles = r; U.rolesErr = err||''; render(); });
   }
-  const tabs = [['usuarios','Usuarios'],['roles','Roles y permisos'],['conexion','Conexión']];
-  const cab = `<div class="aj-tabs">${tabs.map(([k,n])=>`<button type="button" data-ust="${k}" class="${U.tab===k?'on':''}">${n}${k==='conexion'?(PA.activo?' <span class="aj-ok">●</span>':' <span class="aj-no">●</span>'):''}</button>`).join('')}</div>`;
+  const tabs = [['usuarios','Usuarios'],['roles','Roles y permisos']];
+  if(U.tab!=='roles') U.tab = 'usuarios';
+  const cab = `<div class="aj-tabs">${tabs.map(([k,n])=>`<button type="button" data-ust="${k}" class="${U.tab===k?'on':''}">${n}</button>`).join('')}</div>`;
   const msg = U.msg ? `<div class="callout ${U.msgOk?'good':'bad'}"><div>${esc(U.msg)}</div></div>` : '';
-  return cab + msg + (U.tab==='roles' ? vRoles() : U.tab==='conexion' ? vConexion() : vUsuarios());
+  return cab + msg + (U.tab==='roles' ? vRoles() : vUsuarios());
 }
 function vUsuarios(){
   const U = S.usr;
-  if(!PA.activo) return `<div class="card"><h2>Usuarios</h2><div class="callout warn"><div>Para crear usuarios con correo y contraseña, primero conecta la base de datos en la pestaña <b>Conexión</b> (toma unos 10 minutos). Mientras tanto, ya puedes armar tus roles en <b>Roles y permisos</b>: se guardan y se suben solos al conectar.</div></div><button class="btn primary" data-ust="conexion" type="button">Ir a Conexión</button></div>`;
+  if(!PA.activo) return `<div class="card"><h2>Usuarios</h2><div class="callout warn"><div>Inicia sesión con Supabase para administrar usuarios. Mientras tanto, puedes armar tus roles en <b>Roles y permisos</b>.</div></div></div>`;
   const roles = U.roles || [], L = U.lista, F = U.form;
   const rolDe = id => id==='admin' ? {nombre:'Administrador', permisos:[], admin:true} : (roles.find(r=>r.id===id) || null);
   const formU = F ? (()=>{ const nuevo = !F.uid, r = rolDe(F.rol);
@@ -3753,7 +3754,7 @@ function vUsuarios(){
       ${nuevo?`<label>Contraseña<div class="us-pw"><input type="text" data-ua="password" value="${esc(F.password||'')}" minlength="8" autocomplete="off"><button class="btn sm" data-us="gen" type="button">Generar</button></div><span class="ped-hint">Mínimo 8 caracteres. Anótala y entrégasela; podrá cambiarla con "Olvidé mi contraseña".</span></label>`:''}
       <label>Rol<select data-ua="rol"><option value="admin" ${F.rol==='admin'?'selected':''}>Administrador</option>${roles.map(x=>`<option value="${esc(x.id)}" ${F.rol===x.id?'selected':''}>${esc(x.nombre)}</option>`).join('')}</select><span class="ped-hint"><a href="#" data-ust="roles">Crear o cambiar roles</a></span></label>
     </div>
-    <div class="us-mods"><div class="small muted" style="margin-bottom:6px">Con este rol verá:</div>${r ? resumenPermisos(r.permisos, r.admin) + (r.admin?' <span class="small muted">· además maneja usuarios, roles y conexión</span>':'') : '<span class="muted small">Elige un rol</span>'}</div>
+    <div class="us-mods"><div class="small muted" style="margin-bottom:6px">Con este rol verá:</div>${r ? resumenPermisos(r.permisos, r.admin) + (r.admin?' <span class="small muted">· además maneja usuarios y roles</span>':'') : '<span class="muted small">Elige un rol</span>'}</div>
     <div class="ped-acts" style="margin:10px 0 0"><button class="btn" data-us="cancelar" type="button">Cancelar</button><div class="spacer"></div><button class="btn primary" data-us="guardar" type="button" ${U.ocupado?'disabled':''}>${U.ocupado?'Guardando…':nuevo?'Crear usuario':'Guardar cambios'}</button></div>
   </div>`; })() : '';
   const tabla = L==null ? `<div class="muted">${U.err?esc(U.err):'Cargando usuarios…'}</div>` : `<div class="tbl-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Ve</th><th>Estado</th><th></th></tr></thead><tbody>
@@ -3784,37 +3785,6 @@ function vRoles(){
     <tbody>${filas}</tbody></table></div>
     <div class="ped-acts" style="margin:12px 0 0"><div class="small muted">${sucio?`<b>${sucio} ${sucio===1?'rol con cambios':'roles con cambios'} sin guardar.</b>`:'Sin cambios pendientes.'}</div><div class="spacer"></div>${sucio?`<button class="btn" data-us="rol-descartar" type="button">Descartar</button> `:''}<button class="btn primary" data-us="rol-guardar" type="button" ${sucio&&!U.ocupado?'':'disabled'}>${U.ocupado?'Guardando…':'Guardar cambios'}</button></div>
     <p class="hint" style="margin-top:14px"><b>Qué protege la base de datos:</b> los módulos (Finanzas, Productos, Pedidos, Cobranzas, Cargar datos) y "ver los pedidos de todos". Las opciones sueltas dentro de Finanzas y Productos solo se ocultan del menú: quien tiene ese módulo tiene acceso a sus datos. El administrador siempre ve todo y es el único que entra a Ajustes.</p></div>`;
-}
-function vConexion(){
-  const U = S.usr;
-  if(PA.activo && U.adminStatus===undefined && PA.adminStatus){
-    U.adminStatus = null;
-    PA.adminStatus().then(st=>{ U.adminStatus = st || {serviceRoleConfigured:false}; render(); });
-  }
-  const st = U.adminStatus;
-  const proj = (PA.cfg && PA.cfg.projectId) || 'Supabase';
-  const srvBadge = st==null
-    ? '<span class="badge neutral">Verificando servidor…</span>'
-    : st.serviceRoleConfigured
-      ? '<span class="badge good">✓ Activa (SUPABASE_SERVICE_ROLE_KEY configurada)</span>'
-      : '<span class="badge warn">Pendiente: falta SUPABASE_SERVICE_ROLE_KEY en Vercel</span>';
-  return `<div class="card"><div class="filters" style="margin-bottom:8px"><div><h2 style="margin:0">Conexión a Supabase</h2><div class="small muted">Todos los datos (ventas, cobranzas, pedidos, usuarios y facturación SUNAT) se sincronizan en tiempo real con Supabase.</div></div><div class="spacer"></div><span class="badge ${PA.activo?'good':'warn'}">${PA.activo?'Conectado a Supabase':'Sin conexión'}</span></div>
-    <div class="kpis" style="margin:12px 0 0">
-      <div class="kpi"><div class="l">Proyecto</div><div class="v" style="font-size:16px">${esc(proj)}</div><div class="s">Base de datos PostgreSQL + Realtime</div></div>
-      <div class="kpi"><div class="l">Sesión actual</div><div class="v" style="font-size:16px">${esc((PA.perfil && PA.perfil.email) || '—')}</div><div class="s">${esc((PA.perfil && PA.perfil.rolNombre) || 'Administrador')}</div></div>
-    </div>
-  </div>
-  <div class="card">
-    <div class="sec-title"><h2>Creación directa de usuarios desde este panel</h2>${srvBadge}</div>
-    <p class="hint">La gestión de <b>Roles y permisos</b>, edición y desactivación de usuarios funciona inmediatamente con Supabase. Para que el botón <b>+ Nuevo usuario</b> cree cuentas de inicio de sesión automáticamente desde aquí (manteniendo el registro público bloqueado), agrega una única variable en Vercel:</p>
-    <pre class="aj-pre">SUPABASE_SERVICE_ROLE_KEY = (clave "service_role" de Supabase → Project Settings → API)</pre>
-    <p class="hint" style="margin-top:10px">Agrégala en <b>Vercel → Settings → Environment Variables</b> (solo en Production/Preview, nunca en el navegador) y ejecuta el despliegue. Si prefieres no agregarla, puedes seguir creando cuentas manualmente en <b>Supabase → Authentication → Users</b>.</p>
-  </div>
-  <div class="card">
-    <h2>Respaldo de base de datos</h2>
-    <p class="hint">Puedes descargar en cualquier momento una copia completa en <b>.sql (pgAdmin 4)</b> o <b>.json</b> desde <b>Cargar datos → 6 · Respaldo de base de datos</b>.</p>
-    <button class="btn primary" data-mod="carga" type="button">Ir a Cargar datos y respaldos →</button>
-  </div>`;
 }
 function copiarTexto(t){ try{ navigator.clipboard.writeText(t).then(()=>toast('Copiado'), ()=>toast('No se pudo copiar: selecciónalo y cópialo a mano')); }catch(e){ toast('No se pudo copiar: selecciónalo y cópialo a mano'); } }
 async function accionUsuarios(d){

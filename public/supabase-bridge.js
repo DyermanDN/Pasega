@@ -4,6 +4,101 @@
   const TABLE = 'pasega_docs';
   const USERS_TABLE = 'pasega_users';
 
+  // Permisos de módulos y sub-opciones (compatibles con Ajustes -> Usuarios y Roles)
+  const PERMISOS = [
+    {
+      m: 'fin',
+      n: 'Finanzas',
+      nota: 'Ve ventas, costos y márgenes',
+      subs: [
+        ['fin.resumen', 'Resumen'],
+        ['fin.vendedores', 'Vendedores y comisiones'],
+        ['fin.rentabilidad', 'Rentabilidad'],
+        ['fin.compras', 'Compras'],
+        ['fin.documentos', 'Documentos']
+      ]
+    },
+    {
+      m: 'prod',
+      n: 'Productos',
+      nota: 'Ve ventas y costos (con ellos se calcula el stock)',
+      subs: [
+        ['prod.stock', 'Stock'],
+        ['prod.ventas', 'Ventas por producto'],
+        ['prod.catalogo', 'Catálogo'],
+        ['prod.categorias', 'Categorías'],
+        ['prod.unificar', 'Unificar productos']
+      ]
+    },
+    {
+      m: 'ped',
+      n: 'Pedidos',
+      nota: 'Ve stock y último precio de venta, nunca costos',
+      subs: [
+        ['ped.pedidos', 'Pedidos'],
+        ['ped.cotizaciones', 'Cotizaciones'],
+        ['pedtodos', 'Ver y editar los pedidos de todos los vendedores']
+      ]
+    },
+    {
+      m: 'cob',
+      n: 'Cobranzas',
+      nota: 'Cuentas por cobrar y gestiones',
+      subs: []
+    },
+    {
+      m: 'sunat',
+      n: 'Facturación',
+      nota: 'Emisión de comprobantes electrónicos SUNAT (modo prueba y producción)',
+      subs: []
+    },
+    {
+      m: 'carga',
+      n: 'Cargar datos',
+      nota: 'Subir comprobantes, reportes, catálogo y respaldos; ve ventas y costos',
+      subs: []
+    }
+  ];
+
+  const TODOS = PERMISOS.flatMap((g) => [g.m, ...g.subs.map((s) => s[0])]);
+
+  const ROLES_BASE = [
+    { id: 'vendedor', nombre: 'Vendedor', permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones'] },
+    { id: 'jefe-ventas', nombre: 'Jefe de ventas', permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones', 'pedtodos', 'cob'] },
+    { id: 'cobranzas', nombre: 'Cobranzas', permisos: ['cob'] },
+    { id: 'almacen', nombre: 'Almacén', permisos: ['prod', 'prod.stock', 'prod.catalogo'] }
+  ];
+
+  function normalizar(ps) {
+    const s = new Set(ps || []);
+    PERMISOS.forEach((g) => {
+      if (g.subs.some((x) => x[0] !== 'pedtodos' && s.has(x[0]))) {
+        s.add(g.m);
+      } else if (g.subs.length) {
+        s.delete(g.m);
+        if (g.subs.some((x) => x[0] === 'pedtodos')) s.delete('pedtodos');
+      }
+    });
+    return TODOS.filter((k) => s.has(k));
+  }
+
+  const descargas = {
+    async save({ filename, data }) {
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(u);
+      }, 4000);
+      return true;
+    }
+  };
+
   function clone(v) {
     return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   }
@@ -31,8 +126,12 @@
       .psg-btn:hover{filter:brightness(1.08)}
       .psg-btn:disabled{opacity:.6;cursor:not-allowed}
       .psg-btn.sec{background:transparent;color:var(--text-secondary,#52514e);border:1px solid var(--line-strong,#cfccc1);margin-top:10px}
+      .psg-link{width:100%;background:none;border:0;color:#2a78d6;font-size:13px;font-weight:500;cursor:pointer;padding:8px 4px 2px;margin-top:4px}
+      .psg-link:hover{text-decoration:underline}
       .psg-err{display:none;margin:10px 0 6px;padding:9px 11px;border-radius:8px;background:var(--bad-bg,#fde8e6);color:var(--bad,#b42318);font-size:12.5px;line-height:1.4}
       .psg-err.show{display:block}
+      .psg-ok{display:none;margin:10px 0 6px;padding:9px 11px;border-radius:8px;background:var(--good-bg,#e3f4ea);color:var(--good,#0d7a3e);font-size:12.5px;line-height:1.4}
+      .psg-ok.show{display:block}
       .psg-info{font-size:12.5px;line-height:1.5;color:var(--text-secondary,#52514e);margin:0 0 14px}
       .psg-code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:12px;background:var(--surface-2,#f0efea);padding:10px 12px;border-radius:8px;margin:10px 0 14px;overflow:auto;color:var(--text-primary,#14171c)}
       .psg-userbar{display:flex;flex-direction:column;gap:6px;padding:8px 8px 2px;border-top:1px solid rgba(255,255,255,.14);font-size:11.5px;color:rgba(255,255,255,.85)}
@@ -120,6 +219,106 @@
     });
   }
 
+  function showBlockedModal(client, email, text) {
+    injectStyles();
+    return new Promise(() => {
+      const el = document.createElement('div');
+      el.className = 'psg-overlay';
+      el.innerHTML = `
+        <div class="psg-card" role="dialog" aria-modal="true" aria-label="Sin acceso">
+          <div class="psg-head">
+            <div class="psg-badge">P</div>
+            <div>
+              <h2>Sin acceso</h2>
+              <p id="psg-blk-mail"></p>
+            </div>
+          </div>
+          <p class="psg-info" id="psg-blk-msg"></p>
+          <button type="button" class="psg-btn" id="psg-blk-out">Cerrar sesión</button>
+        </div>
+      `;
+      el.querySelector('#psg-blk-mail').textContent = String(email || '');
+      el.querySelector('#psg-blk-msg').textContent =
+        text || 'Tu usuario está desactivado o no tiene acceso. Habla con el administrador.';
+      document.body.appendChild(el);
+      el.querySelector('#psg-blk-out').addEventListener('click', async () => {
+        try { await client.auth.signOut(); } finally { window.location.reload(); }
+      });
+    });
+  }
+
+  function showRecoveryModal(client) {
+    injectStyles();
+    if (document.getElementById('psg-recovery-modal')) return;
+    const el = document.createElement('div');
+    el.id = 'psg-recovery-modal';
+    el.className = 'psg-overlay';
+    el.innerHTML = `
+      <div class="psg-card" role="dialog" aria-modal="true" aria-label="Nueva contraseña">
+        <div class="psg-head">
+          <div class="psg-badge">P</div>
+          <div>
+            <h2>Crear nueva contraseña</h2>
+            <p>Escribe tu nueva contraseña para PASEGA</p>
+          </div>
+        </div>
+        <form id="psg-rec-form">
+          <label class="psg-field">
+            Nueva contraseña (mínimo 8 caracteres)
+            <input type="password" id="psg-rec-p1" autocomplete="new-password" minlength="8" required>
+          </label>
+          <label class="psg-field">
+            Repite la contraseña
+            <input type="password" id="psg-rec-p2" autocomplete="new-password" minlength="8" required>
+          </label>
+          <div class="psg-err" id="psg-rec-err"></div>
+          <div class="psg-ok" id="psg-rec-ok"></div>
+          <button type="submit" class="psg-btn" id="psg-rec-btn">Guardar contraseña</button>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(el);
+    const form = el.querySelector('#psg-rec-form');
+    const p1 = el.querySelector('#psg-rec-p1');
+    const p2 = el.querySelector('#psg-rec-p2');
+    const errBox = el.querySelector('#psg-rec-err');
+    const okBox = el.querySelector('#psg-rec-ok');
+    const btn = el.querySelector('#psg-rec-btn');
+    setTimeout(() => p1.focus(), 40);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+      if (p1.value.length < 8) {
+        errBox.textContent = 'La contraseña debe tener al menos 8 caracteres.';
+        errBox.classList.add('show');
+        return;
+      }
+      if (p1.value !== p2.value) {
+        errBox.textContent = 'Las contraseñas no coinciden.';
+        errBox.classList.add('show');
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      try {
+        const { error } = await client.auth.updateUser({ password: p1.value });
+        if (error) throw error;
+        okBox.textContent = 'Contraseña actualizada. Entrando al sistema…';
+        okBox.classList.add('show');
+        setTimeout(() => {
+          el.remove();
+          window.location.hash = '#resumen';
+        }, 1200);
+      } catch (e) {
+        errBox.textContent = translateAuthError(e);
+        errBox.classList.add('show');
+        btn.disabled = false;
+        btn.textContent = 'Guardar contraseña';
+      }
+    });
+  }
+
   function showLoginModal(client) {
     injectStyles();
     return new Promise((resolve) => {
@@ -144,7 +343,9 @@
               <input type="password" id="psg-pass" autocomplete="current-password" required placeholder="••••••••">
             </label>
             <div class="psg-err" id="psg-err"></div>
+            <div class="psg-ok" id="psg-ok"></div>
             <button type="submit" class="psg-btn" id="psg-submit">Ingresar</button>
+            <button type="button" class="psg-link" id="psg-forgot">Olvidé mi contraseña</button>
           </form>
         </div>
       `;
@@ -154,13 +355,42 @@
       const emailInput = el.querySelector('#psg-email');
       const passInput = el.querySelector('#psg-pass');
       const errBox = el.querySelector('#psg-err');
+      const okBox = el.querySelector('#psg-ok');
       const submitBtn = el.querySelector('#psg-submit');
+      const forgotBtn = el.querySelector('#psg-forgot');
 
       setTimeout(() => emailInput.focus(), 50);
+
+      forgotBtn.addEventListener('click', async () => {
+        errBox.classList.remove('show');
+        okBox.classList.remove('show');
+        const em = emailInput.value.trim();
+        if (!em) {
+          errBox.textContent = 'Escribe tu correo arriba y vuelve a pulsar.';
+          errBox.classList.add('show');
+          emailInput.focus();
+          return;
+        }
+        forgotBtn.disabled = true;
+        try {
+          const { error } = await client.auth.resetPasswordForEmail(em, {
+            redirectTo: window.location.origin
+          });
+          if (error) throw error;
+          okBox.textContent = 'Te enviamos un correo para crear una contraseña nueva.';
+          okBox.classList.add('show');
+        } catch (err) {
+          errBox.textContent = translateAuthError(err);
+          errBox.classList.add('show');
+        } finally {
+          forgotBtn.disabled = false;
+        }
+      });
 
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         errBox.classList.remove('show');
+        okBox.classList.remove('show');
         submitBtn.disabled = true;
         submitBtn.textContent = 'Verificando…';
         try {
@@ -183,6 +413,8 @@
   }
 
   function mountUserBar(client, email, role) {
+    // Si el sidebar ya tiene el bloque nativo #sn-user (que renderiza aplicarPermisos), no duplicar barra
+    if (document.getElementById('sn-user')) return;
     injectStyles();
     const bottom = document.querySelector('.sn-bottom');
     if (!bottom || document.getElementById('psg-userbar')) return;
@@ -210,16 +442,18 @@
     bar.append(emailEl, roleEl, logoutBtn);
     bottom.appendChild(bar);
 
-    bar.querySelector('#psg-logout-btn').addEventListener('click', async () => {
-      try {
-        ['cob_rep', 'cob_gest', 'cob_aj', 'cob_hist'].forEach((k) => {
-          try { localStorage.removeItem(k); } catch (e) {}
-        });
-        await client.auth.signOut();
-      } finally {
-        window.location.reload();
-      }
-    });
+    bar.querySelector('#psg-logout-btn').addEventListener('click', () => signOutAndReload(client));
+  }
+
+  async function signOutAndReload(client) {
+    try {
+      ['cob_rep', 'cob_gest', 'cob_aj', 'cob_hist'].forEach((k) => {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+      if (client) await client.auth.signOut();
+    } finally {
+      window.location.reload();
+    }
   }
 
   async function resolveUserRole(client, user) {
@@ -333,6 +567,8 @@
   let activeClient = null;
   let activeUser = null;
   let activeRole = 'viewer';
+  let activeDb = null;
+  let activeCfg = null;
 
   async function fetchAllDocs(client) {
     const rows = [];
@@ -427,9 +663,21 @@
     }
   };
 
+  function matchWhere(doc, filters) {
+    if (!filters || !filters.length) return true;
+    for (let i = 0; i < filters.length; i++) {
+      const [field, op, val] = filters[i];
+      const cur = doc ? doc[field] : undefined;
+      if (op === '==' && cur !== val) return false;
+      if (op === '!=' && cur === val) return false;
+      if (op === 'in' && (!Array.isArray(val) || !val.includes(cur))) return false;
+    }
+    return true;
+  }
+
   function createSupabaseDbAdapter(client, user) {
     const store = Object.create(null); // store[collection][docId] = data
-    const colListeners = Object.create(null); // colListeners[collection] = Set<fn>
+    const colListeners = Object.create(null); // colListeners[collection] = Set<{ cb, filters }>
     const docListeners = Object.create(null); // docListeners["col/id"] = Set<fn>
     const pendingTimers = Object.create(null);
 
@@ -444,6 +692,24 @@
         throw new Error('Ruta de documento inválida: ' + path);
       }
       return [path.slice(0, idx), path.slice(idx + 1)];
+    }
+
+    function makeColSnap(map, filters) {
+      const docs = [];
+      const keys = Object.keys(map);
+      for (let i = 0; i < keys.length; i++) {
+        const docId = keys[i];
+        const val = map[docId];
+        if (!matchWhere(val, filters)) continue;
+        docs.push({
+          id: docId,
+          data: () => clone(val)
+        });
+      }
+      return {
+        docs,
+        metadata: { fromCache: false }
+      };
     }
 
     function emitDoc(col, id) {
@@ -468,16 +734,8 @@
       const set = colListeners[col];
       if (!set || !set.size) return;
       const map = ensureCol(col);
-      const docs = Object.keys(map).map((docId) => ({
-        id: docId,
-        data: () => clone(map[docId])
-      }));
-      const snap = {
-        docs,
-        metadata: { fromCache: false }
-      };
-      set.forEach((cb) => {
-        try { cb(snap); } catch (e) { console.error(e); }
+      set.forEach((entry) => {
+        try { entry.cb(makeColSnap(map, entry.filters)); } catch (e) { console.error(e); }
       });
     }
 
@@ -563,6 +821,15 @@
     function docHandle(col, id) {
       const key = col + '/' + id;
       return {
+        async get() {
+          const row = await fetchSingle(col, id);
+          return {
+            exists: Boolean(row),
+            id,
+            data: () => (row ? clone(row.data) : undefined),
+            metadata: { fromCache: false }
+          };
+        },
         async set(data) {
           const payload = clone(data);
           const { error } = await client.from(TABLE).upsert(
@@ -580,6 +847,12 @@
           const map = ensureCol(col);
           map[id] = payload;
           scheduleEmit(col, id);
+        },
+        async update(partial) {
+          const row = await fetchSingle(col, id);
+          const base = row && row.data && typeof row.data === 'object' ? row.data : {};
+          const merged = Object.assign({}, base, clone(partial));
+          await this.set(merged);
         },
         async delete() {
           const { error } = await client
@@ -617,100 +890,99 @@
       };
     }
 
+    function queryHandle(col, filters) {
+      return {
+        where(field, op, val) {
+          return queryHandle(col, (filters || []).concat([[field, op, val]]));
+        },
+        async get() {
+          const map = await fetchCollection(col);
+          return makeColSnap(map, filters);
+        },
+        onSnapshot(cb, errCb) {
+          const entry = { cb, filters: filters || [] };
+          if (!colListeners[col]) colListeners[col] = new Set();
+          colListeners[col].add(entry);
+          fetchCollection(col)
+            .then((map) => {
+              if (!colListeners[col] || !colListeners[col].has(entry)) return;
+              cb(makeColSnap(map, entry.filters));
+            })
+            .catch((err) => {
+              if (errCb) errCb(err);
+              else console.error(err);
+            });
+          return () => {
+            if (colListeners[col]) colListeners[col].delete(entry);
+          };
+        }
+      };
+    }
+
     return {
       doc(path) {
         const [col, id] = splitPath(path);
         return docHandle(col, id);
       },
       collection(col) {
+        const q = queryHandle(col, []);
         return {
           doc(id) {
             return docHandle(col, id);
           },
-          onSnapshot(cb, errCb) {
-            if (!colListeners[col]) colListeners[col] = new Set();
-            colListeners[col].add(cb);
-            fetchCollection(col)
-              .then((map) => {
-                if (!colListeners[col] || !colListeners[col].has(cb)) return;
-                cb({
-                  docs: Object.keys(map).map((docId) => ({
-                    id: docId,
-                    data: () => clone(map[docId])
-                  })),
-                  metadata: { fromCache: false }
-                });
-              })
-              .catch((err) => {
-                if (errCb) errCb(err);
-                else console.error(err);
-              });
-            return () => {
-              if (colListeners[col]) colListeners[col].delete(cb);
-            };
-          }
+          where: q.where,
+          get: q.get,
+          onSnapshot: q.onSnapshot
         };
       }
     };
   }
 
   let readyPromise = null;
+  let perfilUnsub = null;
 
-  function boot() {
-    if (readyPromise) return readyPromise;
-    readyPromise = (async () => {
-      await domReady();
-
-      if (!window.supabase || typeof window.supabase.createClient !== 'function') {
-        return showSetupModal('No se pudo cargar la librería de Supabase (@supabase/supabase-js). Verifica tu conexión a internet.');
-      }
-
-      const cfg = await loadConfig();
-      if (!cfg.configured) {
-        return showSetupModal();
-      }
-
-      const client = window.supabase.createClient(cfg.url, cfg.anonKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: true
-        }
-      });
-
-      const { data: sessionData } = await client.auth.getSession();
-      let session = sessionData && sessionData.session;
-      if (!session) {
-        session = await showLoginModal(client);
-      }
-
-      const user = session.user;
-      const role = await resolveUserRole(client, user);
-      activeClient = client;
-      activeUser = user;
-      activeRole = role;
-      mountUserBar(client, user.email || 'Usuario', role);
-
-      const db = role === 'blocked' ? null : createSupabaseDbAdapter(client, user);
-      const userAdapter = {
-        id: user.id,
-        email: user.email,
-        role,
-        async can(permission) {
-          if (permission === 'data.write') return role === 'owner' || role === 'editor';
-          return role !== 'blocked';
+  async function syncPasegaUserRole(uid, email, rol, activo) {
+    if (!activeClient || !uid) return;
+    const dbRole = activo === false ? 'blocked' : (rol === 'admin' ? 'owner' : 'editor');
+    try {
+      await activeClient.from(USERS_TABLE).upsert(
+        { user_id: uid, email: email || null, role: dbRole },
+        { onConflict: 'user_id' }
+      );
+    } catch (e) {
+      // Si el cliente no tiene permisos directos en pasega_users, intentamos vía API
+    }
+    try {
+      const token = await A.getAccessToken();
+      if (!token) return;
+      await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
         },
-        async canEdit() {
-          return role !== 'blocked';
-        }
-      };
-
-      return { db, user: userAdapter };
-    })();
-    return readyPromise;
+        body: JSON.stringify({ action: 'sync_role', uid, email, rol, activo })
+      });
+    } catch (e) {
+      // Best effort
+    }
   }
 
-  window.PASEGA_AUTH = {
+  // Objeto público window.PASEGA_AUTH:
+  // Mantiene 100% los métodos usados por sunat-module.js (getClient, getRole, getUser, getAccessToken, ready)
+  // y agrega la API de Usuarios, Roles, Permisos y Contadores de Pedidos.
+  const A = (window.PASEGA_AUTH = {
+    activo: true,
+    origen: 'supabase',
+    cfg: null,
+    perfil: null,
+    uid: null,
+    PERMISOS,
+    ROLES_BASE,
+    normalizar,
+    descargas,
+
+    // --- API requerida por sunat-module.js (NO MODIFICAR FIRMAS) ---
     getClient() {
       return activeClient;
     },
@@ -732,13 +1004,321 @@
         user: activeUser,
         role: activeRole
       };
-    }
-  };
+    },
 
-  // Expone la interfaz compatible esperada por Finanzas y Cobranzas
+    // --- API de permisos / roles / usuarios ---
+    tiene(m) {
+      const p = A.perfil;
+      if (!A.activo) return true;
+      if (!p) return false;
+      return p.rol === 'admin' || (p.modulos || []).includes(m);
+    },
+    ve(k) {
+      const p = A.perfil;
+      if (!A.activo) return true;
+      if (!p) return false;
+      if (p.rol === 'admin') return true;
+      const ms = p.modulos || [];
+      if (ms.includes(k)) return true;
+      const m = k.split('.')[0];
+      return k.includes('.') && ms.includes(m) && !ms.some((x) => x.startsWith(m + '.'));
+    },
+    esAdmin() {
+      return !A.activo || (A.perfil && A.perfil.rol === 'admin') || activeRole === 'owner';
+    },
+    salir() {
+      return signOutAndReload(activeClient);
+    },
+    rolesLocales() {
+      try {
+        const r = JSON.parse(localStorage.getItem('pasega.roles') || 'null');
+        return Array.isArray(r) && r.length ? r : ROLES_BASE.map((x) => Object.assign({}, x));
+      } catch (e) {
+        return ROLES_BASE.map((x) => Object.assign({}, x));
+      }
+    },
+    guardarRolesLocales(rs) {
+      try { localStorage.setItem('pasega.roles', JSON.stringify(rs)); } catch (e) {}
+    },
+    listarUsuarios(cb) {
+      if (!activeDb) {
+        cb([], 'Sin conexión a la base de datos.');
+        return () => {};
+      }
+      return activeDb.collection('usuarios').onSnapshot(
+        (s) => cb(s.docs.map((d) => Object.assign({ uid: d.id }, d.data()))),
+        (e) => cb(null, e.message || String(e))
+      );
+    },
+    listarRoles(cb) {
+      if (!activeDb) {
+        cb(A.rolesLocales());
+        return () => {};
+      }
+      return activeDb.collection('roles').onSnapshot(
+        async (s) => {
+          if (s.docs.length === 0 && A.esAdmin() && !A._sembrado) {
+            A._sembrado = true;
+            try {
+              const base = A.rolesLocales();
+              for (let i = 0; i < base.length; i++) {
+                const r = base[i];
+                await activeDb.doc('roles/' + r.id).set({
+                  nombre: r.nombre,
+                  permisos: normalizar(r.permisos)
+                });
+              }
+            } catch (e) {
+              cb(null, e.message || String(e));
+            }
+            return;
+          }
+          cb(s.docs.map((d) => Object.assign({ id: d.id }, d.data())));
+        },
+        (e) => cb(null, e.message || String(e))
+      );
+    },
+    async guardarRol({ id, nombre, permisos }) {
+      if (!activeDb) throw new Error('Sin conexión a Supabase.');
+      const normPerms = normalizar(permisos);
+      await activeDb.doc('roles/' + id).set({
+        nombre,
+        permisos: normPerms,
+        modificado: new Date().toISOString()
+      });
+      const us = await activeDb.collection('usuarios').where('rol', '==', id).get();
+      for (let i = 0; i < us.docs.length; i++) {
+        const uDoc = us.docs[i];
+        await activeDb.doc('usuarios/' + uDoc.id).update({
+          modulos: normPerms,
+          rolNombre: nombre,
+          modificado: new Date().toISOString()
+        });
+      }
+      return us.docs.length;
+    },
+    async borrarRol(id) {
+      if (!activeDb) throw new Error('Sin conexión a Supabase.');
+      await activeDb.doc('roles/' + id).delete();
+    },
+    async crearUsuario({ email, password, nombre, rol, rolNombre, modulos }) {
+      const token = await A.getAccessToken();
+      if (!token) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+      const resp = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          action: 'create',
+          email,
+          password,
+          nombre,
+          rol,
+          rolNombre,
+          modulos: rol === 'admin' ? TODOS.slice() : normalizar(modulos)
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Error ${resp.status} al crear usuario.`);
+      }
+      return data.uid;
+    },
+    async guardarUsuario(uid, cambios) {
+      if (!activeDb) throw new Error('Sin conexión a Supabase.');
+      const snap = await activeDb.doc('usuarios/' + uid).get();
+      const prev = snap.exists ? snap.data() : {};
+      const next = Object.assign({}, prev, cambios, { modificado: new Date().toISOString() });
+      await activeDb.doc('usuarios/' + uid).set(next);
+      if (cambios.rol !== undefined || cambios.activo !== undefined) {
+        await syncPasegaUserRole(uid, next.email || '', next.rol || 'editor', next.activo !== false);
+      }
+    },
+    async enviarCambioClave(email) {
+      if (!activeClient) throw new Error('Sin conexión a Supabase.');
+      const { error } = await activeClient.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin
+      });
+      if (error) throw new Error(translateAuthError(error));
+    },
+    async siguienteNumero() {
+      if (!activeDb) return 1;
+      const ref = activeDb.doc('contadores/pedidos');
+      const d = await ref.get();
+      const n = (d.exists ? (+d.data().n || 0) : 0) + 1;
+      await ref.set({ n });
+      return n;
+    },
+    async adminStatus() {
+      try {
+        const token = await A.getAccessToken();
+        if (!token) return { serviceRoleConfigured: false };
+        const resp = await fetch('/api/admin/users', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store'
+        });
+        if (!resp.ok) return { serviceRoleConfigured: false };
+        return await resp.json();
+      } catch (e) {
+        return { serviceRoleConfigured: false };
+      }
+    }
+  });
+
+  function boot() {
+    if (readyPromise) return readyPromise;
+    readyPromise = (async () => {
+      await domReady();
+
+      if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+        return showSetupModal('No se pudo cargar la librería de Supabase (@supabase/supabase-js). Verifica tu conexión a internet.');
+      }
+
+      const cfg = await loadConfig();
+      if (!cfg.configured) {
+        A.activo = false;
+        return showSetupModal();
+      }
+
+      activeCfg = cfg;
+      A.cfg = { projectId: cfg.url.replace(/^https?:\/\//, '').split('.')[0], url: cfg.url };
+
+      const client = window.supabase.createClient(cfg.url, cfg.anonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      });
+
+      client.auth.onAuthStateChange((event) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          showRecoveryModal(client);
+        }
+      });
+
+      const { data: sessionData } = await client.auth.getSession();
+      let session = sessionData && sessionData.session;
+      if (!session) {
+        session = await showLoginModal(client);
+      }
+
+      const user = session.user;
+      const role = await resolveUserRole(client, user);
+      activeClient = client;
+      activeUser = user;
+      activeRole = role;
+
+      if (role === 'blocked') {
+        await showBlockedModal(client, user.email, 'Tu usuario está desactivado. Habla con el administrador.');
+        return { db: null, user: null };
+      }
+
+      const db = createSupabaseDbAdapter(client, user);
+      activeDb = db;
+
+      // Cargar o inicializar perfil en pasega_docs (usuarios/<uid>)
+      let perfil = null;
+      try {
+        const snap = await db.doc('usuarios/' + user.id).get();
+        if (snap.exists) {
+          perfil = snap.data();
+        }
+      } catch (e) {
+        perfil = null;
+      }
+
+      if (!perfil) {
+        const isAdminRole = role === 'owner';
+        const defaultName =
+          (user.user_metadata && user.user_metadata.nombre) ||
+          (isAdminRole ? 'Administrador' : (user.email || 'Usuario').split('@')[0]);
+        perfil = {
+          email: user.email || '',
+          nombre: defaultName,
+          rol: isAdminRole ? 'admin' : role,
+          rolNombre: isAdminRole ? 'Administrador' : (role === 'viewer' ? 'Solo lectura' : 'Editor'),
+          modulos: TODOS.slice(),
+          activo: true,
+          creado: new Date().toISOString()
+        };
+        if (role === 'owner' || role === 'editor') {
+          try {
+            await db.doc('usuarios/' + user.id).set(perfil);
+          } catch (e) {
+            // No bloquear el arranque si aún no se pudo persistir el perfil inicial
+          }
+        }
+      }
+
+      // Si es owner en pasega_users, asegurar que nunca pierda rol admin ni quede desactivado accidentalmente
+      if (role === 'owner' && perfil.rol !== 'admin') {
+        perfil.rol = 'admin';
+        perfil.rolNombre = 'Administrador';
+        perfil.modulos = TODOS.slice();
+        perfil.activo = true;
+      }
+
+      if (perfil.activo === false) {
+        await showBlockedModal(client, user.email, 'Tu usuario está desactivado. Habla con el administrador.');
+        return { db: null, user: null };
+      }
+
+      A.activo = true;
+      A.uid = user.id;
+      A.perfil = Object.assign({ uid: user.id }, perfil);
+
+      // Si un administrador cambia el rol/permisos o desactiva a este usuario mientras trabaja, recargar
+      if (perfilUnsub) {
+        try { perfilUnsub(); } catch (e) {}
+      }
+      perfilUnsub = db.doc('usuarios/' + user.id).onSnapshot(
+        (s) => {
+          const n = s.exists ? s.data() : null;
+          if (!n) return;
+          if (
+            n.activo === false ||
+            n.rol !== A.perfil.rol ||
+            JSON.stringify(n.modulos || []) !== JSON.stringify(A.perfil.modulos || [])
+          ) {
+            window.location.reload();
+          }
+        },
+        () => {}
+      );
+
+      mountUserBar(client, user.email || 'Usuario', role);
+
+      const userAdapter = {
+        id: user.id,
+        email: user.email,
+        role,
+        async isOwner() {
+          return A.esAdmin();
+        },
+        async can(permission) {
+          if (permission === 'data.write') return role === 'owner' || role === 'editor';
+          return role !== 'blocked';
+        },
+        async canEdit() {
+          return role !== 'blocked';
+        },
+        async me() {
+          return { id: user.id, name: (A.perfil && A.perfil.nombre) || user.email, email: user.email };
+        }
+      };
+
+      return { db, user: userAdapter };
+    })();
+    return readyPromise;
+  }
+
+  // Expone la interfaz compatible esperada por Finanzas, Cobranzas y Pedidos
   window.claude = {
     async use(capability) {
-      if (capability === 'downloads') return null; // Usa descargas nativas del navegador
+      if (capability === 'downloads') return descargas;
       const ctx = await boot();
       if (capability === 'db') return ctx.db;
       if (capability === 'user') return ctx.user;

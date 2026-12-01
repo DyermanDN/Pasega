@@ -33,6 +33,7 @@ for (const rel of ['vercel.json', 'package.json']) {
 // 2. Validar sintaxis de archivos JS
 for (const rel of [
   'api/config.js',
+  'api/admin/users.js',
   'api/sunat/_auth.js',
   'api/sunat/_providers/nubefact.js',
   'api/sunat/status.js',

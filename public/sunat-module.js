@@ -129,6 +129,7 @@
       .sn-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
       @media (max-width:760px){.sn-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
       .sn-status-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;background:var(--surface-2);border-radius:8px;font-size:13px}
+      .sn-dev-pill{display:inline-flex;align-items:center;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;vertical-align:2px;background:rgba(240,160,64,.22);color:#ffbe6b;border:1px solid rgba(240,160,64,.45)}
     `;
     document.head.appendChild(s);
   }
@@ -197,7 +198,7 @@
       cliente_sunat_info: '',
       cliente_sunat_ok: true,
       observaciones: '',
-      sincronizar: true,
+      sincronizar: ST.config.modo === 'produccion' && ST.status.nubefactConfigured,
       items: [{ codigo: '', descripcion: '', unidad: 'UND', cant: 1, precio: '' }]
     };
   }
@@ -225,7 +226,7 @@
       cliente_telefono: refDocObj ? refDocObj.cliente_telefono : '',
       cliente_email: refDocObj ? refDocObj.cliente_email : '',
       observaciones: '',
-      sincronizar: true,
+      sincronizar: ST.config.modo === 'produccion' && ST.status.nubefactConfigured,
       items: refDocObj && Array.isArray(refDocObj.items) && refDocObj.items.length
         ? refDocObj.items.map((it) => ({
             codigo: it.codigo || '',
@@ -597,8 +598,8 @@
       </div>`;
     }
     return `<div class="sn-modebar demo">
-      <div class="sn-ml"><b>Modo pruebas (Demo)</b> — Los comprobantes son simulados y no se envían a SUNAT real.</div>
-      <button type="button" class="sn-link" data-stab="config">Conectar Nubefact</button>
+      <div class="sn-ml"><b>Módulo en desarrollo (Modo pruebas)</b> — Esta sección está en pruebas internas. Los comprobantes emitidos aquí son simulados y no se envían a SUNAT real.</div>
+      <button type="button" class="sn-link" data-stab="config">Configuración</button>
     </div>`;
   }
 
@@ -1237,12 +1238,12 @@
       <header class="top">
         <div class="brand">
           <div>
-            <h1>Facturación Electrónica · SUNAT</h1>
-            <div class="sub">Facturas, Boletas, Notas de Crédito y Guías integradas con Finanzas y Cobranzas</div>
+            <h1>Facturación Electrónica · SUNAT${isProd ? '' : '<span class="sn-dev-pill">En desarrollo</span>'}</h1>
+            <div class="sub">${isProd ? 'Facturas, Boletas, Notas de Crédito y Guías integradas con Finanzas y Cobranzas' : 'Módulo en desarrollo · Pruebas internas de emisión electrónica (sin envío real a SUNAT)'}</div>
           </div>
           <div class="status">
             <span class="dot ${isProd ? '' : 'off'}"></span>
-            ${isProd ? 'Producción SUNAT' : 'Modo Demo'}
+            ${isProd ? 'Producción SUNAT' : 'En desarrollo · Modo pruebas'}
           </div>
         </div>
         <nav class="tabs">

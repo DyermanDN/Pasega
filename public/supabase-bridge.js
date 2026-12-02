@@ -48,8 +48,8 @@
     },
     {
       m: 'sunat',
-      n: 'Facturación',
-      nota: 'Emisión de comprobantes electrónicos SUNAT (modo prueba y producción)',
+      n: 'Facturación (En desarrollo)',
+      nota: 'Módulo en desarrollo: pruebas de emisión electrónica SUNAT',
       subs: []
     },
     {

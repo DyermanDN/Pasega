@@ -84,9 +84,9 @@ as $$
 $$;
 
 -- 4. Seguridad a nivel de fila (Row Level Security) y permisos
-grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.pasega_docs to authenticated;
-grant select, insert, update, delete on public.pasega_users to authenticated;
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.pasega_docs to authenticated, service_role;
+grant select, insert, update, delete on public.pasega_users to authenticated, service_role;
 grant execute on function public.pasega_user_role() to authenticated;
 grant execute on function public.pasega_can_read() to authenticated;
 grant execute on function public.pasega_can_write() to authenticated;

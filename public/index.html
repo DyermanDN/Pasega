@@ -874,15 +874,15 @@ function modelo(){
   const todos=S.rep.filas.map(f=>{const d=diffDays(HOY,f.vcto);return {...f,dias:d,et:etapa(d)}});
   const vendedores=[...new Set(todos.map(d=>d.vendedor))].sort();
   if(S.vend&&!vendedores.includes(S.vend))S.vend='';
-  const docs=S.vend?todos.filter(d=>d.vendedor===S.vend):todos;
+  const docsVend=S.vend?todos.filter(d=>d.vendedor===S.vend):todos;
   const map=new Map();
-  for(const d of docs){
+  for(const d of docsVend){
     const id=slug(d.cliente);
     if(!map.has(id))map.set(id,{id,nombre:d.cliente,tel:d.tel,docs:[],total:0,venc:0,prox:0,maxD:-9999,vends:new Set(),mon:d.moneda});
     const c=map.get(id);c.docs.push(d);c.total+=d.saldo;if(d.dias>=1)c.venc+=d.saldo;else if(d.dias>=-7)c.prox+=d.saldo;
     c.maxD=Math.max(c.maxD,d.dias);c.vends.add(d.vendedor);
   }
-  const clientes=[...map.values()].map(c=>{
+  const todosClientes=[...map.values()].map(c=>{
     c.docs.sort((a,b)=>(esLetra(a.doc)-esLetra(b.doc))||b.dias-a.dias);c.et=etapa(c.maxD);c.vends=[...c.vends];
     const g=S.gest[c.id]||{};c.g=g;if(g.tel)c.tel=g.tel;c.prov=provCliente(c.nombre);
     c.tels=String(c.tel||'').split(/[\/,;]/).map(t=>t.replace(/\D/g,'')).filter(t=>t.length>=9);
@@ -894,10 +894,16 @@ function modelo(){
     c.diasSinContacto=c.ult?diffDays(HOY,c.ult.fecha.slice(0,10)):null;
     return c;
   });
+  const provs=[...new Set(todosClientes.map(c=>c.prov).filter(Boolean))].sort();
+  const sinUbic=todosClientes.filter(c=>!c.prov).length;
+  if(S.prov&&S.prov!=='—'&&!provs.includes(S.prov))S.prov='';
+  if(S.prov==='—'&&!sinUbic)S.prov='';
+  const clientes=S.prov?todosClientes.filter(c=>S.prov==='—'?!c.prov:c.prov===S.prov):todosClientes;
+  const docs=S.prov?clientes.flatMap(c=>c.docs):docsVend;
   const tot={total:0,venc:0,prox:0,porEtapa:{}};for(const k in ETAPAS)tot.porEtapa[k]=0;
   const soles={total:0};
   for(const d of docs){if(d.moneda!=='US$'){soles.total+=d.saldo;continue}tot.total+=d.saldo;tot.porEtapa[d.et]+=d.saldo;if(d.dias>=1)tot.venc+=d.saldo;else if(d.dias>=-7)tot.prox+=d.saldo}
-  return {docs,todos,vendedores,clientes,tot,soles};
+  return {docs,todos,vendedores,provs,todosClientes,clientes,tot,soles};
 }
 function enCola(c){
   if(c.et==='ok')return false;
@@ -927,7 +933,7 @@ function publicarVendedores(){
       const gest={};ids.forEach(id=>{if(S.gest[id])gest[id]=S.gest[id]});
       datos[k]={vendedor:v.nombre,fechaReporte:S.rep.fechaReporte||null,archivo:S.rep.archivo||'',filas:v.filas,gest,facturas:facs.filter(x=>cks.has(cliKey(x.c))),publicado:new Date().toISOString()};
     }
-    const h=JSON.stringify(Object.entries(datos).map(([k,d])=>[k,d.fechaReporte,d.filas,d.gest,d.facturas.length]));if(h===pubVH)return;pubVH=h;
+    const h=JSON.stringify(Object.entries(datos).map(([k,d])=>[k,d.fechaReporte,d.filas,d.gest,d.facturas.length,d.facturas.filter(x=>x.p).map(x=>x.d+':'+x.p)]));if(h===pubVH)return;pubVH=h;
     try{
       const prev=await S.db.doc('cobranza/vendedores').get().then(x=>x.exists?(x.data().claves||[]):[]).catch(()=>[]);
       for(const [k,d] of Object.entries(datos))await S.db.doc('cobVend/'+k).set(d);
@@ -1076,6 +1082,7 @@ function render(){
     sel.value=S.vend;sel.classList.toggle('on',!!S.vend);
     if(S.vend)rm.insertAdjacentHTML('afterbegin',`<span class="badge vf">Vendedor: ${esc(titleCase(S.vend))}<button type="button" data-act="quitarVend">quitar</button></span>`);
   }
+  if(M&&S.prov)rm.insertAdjacentHTML('afterbegin',`<span class="badge vf">Provincia: ${esc(S.prov==='—'?'Sin ubicación':S.prov)}<button type="button" data-act="quitarProv">quitar</button></span>`);
   const app=$('#app');
   if(!M){app.innerHTML=vacio();bindDrop();avisar();return}
   avisar();
@@ -1098,15 +1105,15 @@ function kpis(M){
     <div class="kpi"><span class="label">Por cobrar</span><span class="v">${money(t.total)}</span><span class="s">${M.clientes.length} clientes · ${M.docs.length} documentos${M.soles.total?` · más ${money(M.soles.total,'S/')}`:''}</span></div>
     <div class="kpi alert"><span class="label">Vencido</span><span class="v">${money(t.venc)}</span><span class="s">${pv.toFixed(1)}% de la cartera · ${nv} clientes</span></div>
     <div class="kpi"><span class="label">Vence en 7 días</span><span class="v">${money(t.prox)}</span><span class="s">hasta el ${dmy(new Date(toUTC(HOY)+7*864e5).toISOString().slice(0,10))}</span></div>
-    <div class="kpi"><span class="label">Crédito suspendido</span><span class="v">${nb}</span><span class="s">clientes con más de ${BLOQUEO} días de atraso${S.vend?' en esta cartera':''}</span></div>
+    <div class="kpi"><span class="label">Crédito suspendido</span><span class="v">${nb}</span><span class="s">clientes con más de ${BLOQUEO} días de atraso${S.vend||S.prov?' en este filtro':''}</span></div>
   </section>`;
 }
 function aging(M){
   const t=M.tot,order=['ok','prox','hoy','d1','d8','d16','d30'];
-  const segs=order.filter(k=>t.porEtapa[k]>0).map(k=>`<span style="width:${t.porEtapa[k]/t.total*100}%;background:var(${ETAPAS[k].c})" title="${ETAPAS[k].lbl}: ${money(t.porEtapa[k])}"></span>`).join('');
+  const segs=t.total?order.filter(k=>t.porEtapa[k]>0).map(k=>`<span style="width:${t.porEtapa[k]/t.total*100}%;background:var(${ETAPAS[k].c})" title="${ETAPAS[k].lbl}: ${money(t.porEtapa[k])}"></span>`).join(''):'';
   const leg=[['ok','Al día'],['prox','Vence ≤ 7 días'],['d1','1–7 días'],['d8','8–15 días'],['d16','16–30 días'],['d30','Más de 30']].map(([k,l])=>{
     const v=k==='prox'?t.porEtapa.prox+t.porEtapa.hoy:t.porEtapa[k];
-    const f=k==='ok'?'todos':k==='prox'?'prox':'e:'+k;
+    const f=k==='prox'?'prox':'e:'+k;
     return `<button type="button" data-filtro="${f}"><span class="k"><i class="sw" style="background:var(${ETAPAS[k].c})"></i>${l}</span><span class="a">${money(v)}</span></button>`}).join('');
   return `<section class="panel pad aging" aria-label="Antigüedad de la deuda"><div class="crow"><h2>Antigüedad de la deuda</h2><span class="muted" style="font-size:12.5px">Días contados desde el vencimiento hasta hoy, ${dmy(HOY)}</span></div><div class="bar">${segs}</div><div class="legend">${leg}</div></section>`;
 }
@@ -1123,7 +1130,7 @@ function filtrar(M){
   return L.sort((a,b)=>ETAPAS[b.et].sev-ETAPAS[a.et].sev||b.venc-a.venc||b.maxD-a.maxD||b.total-a.total);
 }
 function cola(M){
-  const C=M.clientes;
+  const C=M.clientes, TC=M.todosClientes||C;
   const cnt={hoy:C.filter(enCola).length,venc:C.filter(c=>c.venc>0).length,prox:C.filter(c=>c.prox>0).length,prom:C.filter(c=>c.prom).length,bloq:C.filter(c=>c.bloq).length,todos:C.length};
   const chips=[['hoy','Toca hoy'],['venc','Vencidos'],['prox','Vencen en 7 días'],['prom','Con promesa'],['bloq','Crédito suspendido'],['todos','Todos']];
   const etiq=S.filtro.startsWith('e:')?`<button class="chip" type="button" aria-pressed="true" data-filtro="${S.filtro}">${ETAPAS[S.filtro.slice(2)].lbl} ✕</button>`:'';
@@ -1132,8 +1139,8 @@ function cola(M){
   return `<div class="qhead">
       <div class="crow"><h2>Cola de cobranza</h2><span class="qnote">${L.length} ${L.length===1?'cliente':'clientes'} · ${money(L.reduce((a,c)=>a+c.venc,0))} vencido</span></div>
       <div class="chips" role="group" aria-label="Filtro">${chips.map(([k,l])=>`<button class="chip" type="button" data-filtro="${k}" aria-pressed="${S.filtro===k}">${l}<span class="n">${cnt[k]}</span></button>`).join('')}${etiq}</div>
-      <div class="qtools"><input id="q" type="search" placeholder="Buscar cliente, documento o teléfono" value="${esc(S.q)}" aria-label="Buscar">${(()=>{const ps=[...new Set(C.map(c=>c.prov).filter(Boolean))].sort();return `<select id="provSel" class="vsel${S.prov?' on':''}" aria-label="Filtrar por ubicación (provincia)"><option value="">📍 Todas las provincias</option>${ps.map(p=>`<option value="${esc(p)}" ${S.prov===p?'selected':''}>${esc(p)} · ${C.filter(c=>c.prov===p).length}</option>`).join('')}${ps.length?'':'<option value="" disabled>Aún no hay ubicaciones leídas</option>'}<option value="—" ${S.prov==='—'?'selected':''}>Sin ubicación · ${C.filter(c=>!c.prov).length}</option></select>`})()}</div>
-      ${(()=>{const sin=C.filter(c=>!c.prov).length;if(!sin)return '';return `<p class="qnote" style="margin:0">${sin===C.length?'Ningún cliente tiene ubicación todavía.':`${sin} de ${C.length} clientes no tienen ubicación.`} La provincia sale de la dirección de sus facturas: sube los PDF de las facturas en <b>Cargar datos</b>${S.soloVend?'':' o, si ya los subiste, toca <b>Leer direcciones</b> en <b>Clientes</b>'}.</p>`})()}
+      <div class="qtools"><input id="q" type="search" placeholder="Buscar cliente, documento o teléfono" value="${esc(S.q)}" aria-label="Buscar">${(()=>{const ps=M.provs||[...new Set(TC.map(c=>c.prov).filter(Boolean))].sort();const sin=TC.filter(c=>!c.prov).length;return `<select id="provSel" class="vsel${S.prov?' on':''}" aria-label="Filtrar por ubicación (provincia)"><option value="">📍 Todas las provincias</option>${ps.map(p=>`<option value="${esc(p)}" ${S.prov===p?'selected':''}>${esc(p)} · ${TC.filter(c=>c.prov===p).length}</option>`).join('')}${ps.length?'':'<option value="" disabled>Aún no hay ubicaciones leídas</option>'}${sin?`<option value="—" ${S.prov==='—'?'selected':''}>Sin ubicación · ${sin}</option>`:''}</select>`})()}</div>
+      ${(()=>{const sin=TC.filter(c=>!c.prov).length;if(!sin)return '';return `<p class="qnote" style="margin:0">${sin===TC.length?'Ningún cliente tiene ubicación todavía.':`${sin} de ${TC.length} clientes no tienen ubicación.`} La provincia sale de la dirección de sus facturas: sube los PDF de las facturas en <b>Cargar datos</b>${S.soloVend?'':' o, si ya los subiste, toca <b>Leer direcciones</b> en <b>Clientes</b>'}.</p>`})()}
       ${S.filtro==='hoy'?`<p class="qnote" style="margin:0">Vencidos y los que vencen en 3 días. Se ocultan ${omit} con promesa de pago vigente o contactados en los últimos 2 días.</p>`:''}
     </div>
     <div class="list">${L.length?L.map(cliItem).join(''):`<div class="empty">${S.filtro==='hoy'?'No queda nadie por contactar hoy.':'Ningún cliente coincide con este filtro.'}</div>`}</div>`;
@@ -1181,7 +1188,7 @@ function datosAlertas(M){
   if(letras.length)A.push({t:'Letras vencidas',m:letras.reduce((a,d)=>a+d.saldo,0),p:'Revisa con tu banco o notaría si corresponde protestarlas. El plazo para hacerlo es corto.',l:letras.sort((a,b)=>b.dias-a.dias).map(d=>`${d.cliente} · ${d.doc} · ${d.dias} días`)});
   const sintel=C.filter(c=>!c.tels.length&&c.et!=='ok');
   if(sintel.length)A.push({t:'Deudores sin teléfono',m:sintel.reduce((a,c)=>a+c.venc+c.prox,0),p:'No se les puede escribir. Agrega el número en "Registrar gestión" o en tu sistema.',l:sintel.map(c=>`${c.nombre}${c.venc>0?' · '+money(c.venc)+' vencido':''}`)});
-  const conc=C.filter(c=>c.total/M.tot.total>0.08);
+  const conc=C.filter(c=>M.tot.total>0&&c.total/M.tot.total>0.08);
   if(conc.length)A.push({t:'Concentración de cartera',m:null,p:'Clientes que pesan más del 8% de todo lo que te deben.',l:conc.sort((a,b)=>b.total-a.total).map(c=>`${c.nombre} · ${(c.total/M.tot.total*100).toFixed(1)}%`)});
   return A;
 }
@@ -1231,8 +1238,9 @@ function libro(M,L){
   // 1. Resumen: lo que se ve arriba del panel
   const nv=M.clientes.filter(c=>c.venc>0).length,nb=M.clientes.filter(c=>c.bloq).length;
   const tramos=[['Al día','ok'],['Vence en 7 días o menos',['prox','hoy']],['1–7 días de atraso','d1'],['8–15 días de atraso','d8'],['16–30 días de atraso','d16'],['Más de 30 días de atraso','d30']];
+  const provLbl=S.prov?(S.prov==='—'?'Sin ubicación':S.prov):'Todas';
   const res=[['PASEGA S.A.C. · Panel de cobranzas'],[],
-    ['Estado de cuenta del',xDate(S.rep.fechaReporte)],['Descargado el',xDate(HOY)],['Vendedor',S.vend||'Todos'],[],
+    ['Estado de cuenta del',xDate(S.rep.fechaReporte)],['Descargado el',xDate(HOY)],['Vendedor',S.vend||'Todos'],['Provincia',provLbl],[],
     ['Indicador','Valor'],
     ['Por cobrar US$',r2(t.total)],['Clientes',M.clientes.length],['Documentos',M.docs.length],
     ['Vencido US$',r2(t.venc)],['% vencido',t.total?t.venc/t.total:0],['Clientes con deuda vencida',nv],
@@ -1253,7 +1261,7 @@ function libro(M,L){
   XLSX.utils.book_append_sheet(wb,ws,'Resumen');
   // 2. Cola tal como se ve (filtro y búsqueda)
   const cola=filasDoc(L);
-  cola.unshift([`Cola de cobranza · Filtro: ${filtroTxt()} · Vendedor: ${S.vend||'Todos'}${S.q?' · Búsqueda: '+S.q:''}`],[]);
+  cola.unshift([`Cola de cobranza · Filtro: ${filtroTxt()} · Vendedor: ${S.vend||'Todos'}${S.prov?' · Provincia: '+provLbl:''}${S.q?' · Búsqueda: '+S.q:''}`],[]);
   hoja(wb,'Cola de cobranza',cola,{anchos:ANCHO_DOC,nums:[10],fechas:[5,6,13,15],filtro:true,desde:3});
   // 3. Todos los documentos de la cartera
   hoja(wb,'Documentos',filasDoc([...M.clientes].sort((a,b)=>b.maxD-a.maxD||b.total-a.total)),{anchos:ANCHO_DOC,nums:[10],fechas:[5,6,13,15],filtro:true});
@@ -1275,7 +1283,7 @@ function libro(M,L){
   const nombres=new Map(M.clientes.map(c=>[c.id,c.nombre]));
   const gs=[['Cliente','Fecha','Tipo','Nota','Promete pagar']];
   for(const [id,g] of Object.entries(S.gest)){
-    const n=nombres.get(id);if(!n&&S.vend)continue; // con filtro de vendedor, solo sus clientes
+    const n=nombres.get(id);if(!n&&(S.vend||S.prov))continue; // con filtro activo, solo sus clientes
     for(const l of g.log||[])gs.push([n||g.cliente||id,xDate(l.fecha.slice(0,10)),tipoTxt(l.tipo),l.nota||'',l.promesa?xDate(l.promesa):null]);
   }
   gs.splice(1,gs.length,...gs.slice(1).sort((a,b)=>(b[1]||0)-(a[1]||0)));
@@ -1342,7 +1350,7 @@ function reportePDF(M,L){
   }
   const totTxt=Object.entries(tot).map(([m,v])=>money(v,m)).join('   ');
   const foot=[[{content:`Total · ${C.length} ${C.length===1?'cliente':'clientes'} · ${ndocs} documentos`,colSpan:8,styles:{halign:'left'}},{content:totTxt,styles:{halign:'right'}}]];
-  const sub=`Estado de cuenta del ${dmy(S.rep.fechaReporte)}   ·   Vendedor: ${S.vend?titleCase(S.vend):'Todos'}   ·   Vista: ${filtroTxt()}${S.q?'   ·   Búsqueda: '+S.q:''}`;
+  const sub=`Estado de cuenta del ${dmy(S.rep.fechaReporte)}   ·   Vendedor: ${S.vend?titleCase(S.vend):'Todos'}${S.prov?'   ·   Provincia: '+(S.prov==='—'?'Sin ubicación':S.prov):''}   ·   Vista: ${filtroTxt()}${S.q?'   ·   Búsqueda: '+S.q:''}`;
   const cabecera=()=>{
     doc.addImage(LOGO_PNG,'PNG',MX,9,52,52*93/420);
     doc.setFont('helvetica','bold');doc.setFontSize(16);doc.setTextColor(...NAVY);
@@ -1394,7 +1402,7 @@ async function descargarPDF(btn){
 /* ---------- ventanas ---------- */
 function abrir(html){$('#ovRoot').innerHTML=`<div class="ov" data-act="cerrarFondo"><div class="dlg" role="dialog" aria-modal="true">${html}</div></div>`;const f=$('#ovRoot').querySelector('textarea,input,select,button.primary');if(f)f.focus()}
 function cerrar(){$('#ovRoot').innerHTML=''}
-const cliPorId=id=>{const M=modelo();return M&&M.clientes.find(c=>c.id===id)};
+const cliPorId=id=>{const M=modelo();const c=M&&(M.clientes.find(x=>x.id===id)||(M.todosClientes&&M.todosClientes.find(x=>x.id===id)));if(c)return c;if(S.vend||S.prov){const v=S.vend,p=S.prov;S.vend='';S.prov='';const M2=modelo();S.vend=v;S.prov=p;return M2&&M2.clientes.find(x=>x.id===id);}return null};
 function dlgMsg(id){
   const c=cliPorId(id);if(!c)return;
   const msg=mensaje(c);
@@ -1449,7 +1457,7 @@ function nuevaGestion(id,entry,extra={}){
 /* ---------- eventos ---------- */
 ROOT.addEventListener('click',e=>{
   const b=e.target.closest('[data-act],[data-filtro],[data-vend]');if(!b)return;
-  if(b.dataset.filtro){const f=b.dataset.filtro;S.filtro=(S.filtro===f&&f.startsWith('e:'))?'venc':f;render();if(window.onCobFiltro)window.onCobFiltro(S.filtro);return}
+  if(b.dataset.filtro){const f=b.dataset.filtro;S.filtro=(S.filtro===f&&f.startsWith('e:'))?(f==='e:ok'?'todos':'venc'):f;render();if(window.onCobFiltro)window.onCobFiltro(S.filtro);return}
   if(b.dataset.vend!=null&&!b.dataset.act){S.vend=S.vend===b.dataset.vend?'':b.dataset.vend;render();window.scrollTo({top:0,behavior:'smooth'});return}
   const a=b.dataset.act,id=b.dataset.id;
   if(a==='cerrarFondo'){if(e.target===b)cerrar();return}
@@ -1460,6 +1468,7 @@ ROOT.addEventListener('click',e=>{
   if(a==='descargar')return descargar(b);
   if(a==='pdf')return descargarPDF(b);
   if(a==='quitarVend'){S.vend='';return render()}
+  if(a==='quitarProv'){S.prov='';return render()}
   if(a==='verdoc'){const c=cliPorId(id),d=c&&c.docs.find(x=>x.doc===b.dataset.doc);if(window.abrirComprobante)window.abrirComprobante(b.dataset.doc,{cliente:c?c.nombre:'',tels:c?c.tels.map(waNum):[],texto:d?`saldo ${money(d.saldo,d.moneda)}, ${d.dias>=1?'venció':'vence'} el ${dmy(d.vcto)}`:''});return}
   if(a==='facLet')return dlgFacLet(id,b.dataset.k);
   if(a==='pickFac'){$('#ffac').value=b.dataset.v;return}
@@ -1499,7 +1508,7 @@ window.COB={
   estado(){ return {db:S.dbState, hayRep:!!(S.rep&&S.rep.filas)}; },
   // Clientes con más deuda vencida (todos los vendedores)
   top(n){
-    const vend=S.vend; S.vend=''; const M=modelo(); S.vend=vend;
+    const vend=S.vend, prov=S.prov; S.vend=''; S.prov=''; const M=modelo(); S.vend=vend; S.prov=prov;
     if(!M) return null;
     const L=M.clientes.map(c=>{const vu=c.docs.filter(d=>d.dias>=1&&d.moneda==='US$').reduce((a,d)=>a+d.saldo,0),vs=c.docs.filter(d=>d.dias>=1&&d.moneda!=='US$').reduce((a,d)=>a+d.saldo,0);return Object.assign(c,{vencUsd:r2(vu),vencPen:r2(vs)})})
       .filter(c=>c.vencUsd>0||c.vencPen>0).sort((a,b)=>b.vencUsd-a.vencUsd||b.vencPen-a.vencPen||b.maxD-a.maxD);
@@ -1512,7 +1521,7 @@ window.COB={
   vendedores(){ return S.rep&&S.rep.filas&&!S.soloVend ? [...new Set(S.rep.filas.map(f=>f.vendedor).filter(v=>v&&v!=='—'))].sort() : []; },
   // Teléfono de cada cliente del reporte (o el que corrigieron en una gestión)
   telefonos(){ if(!S.rep||!S.rep.filas) return []; const m=new Map(); S.rep.filas.forEach(f=>{ const g=S.gest[slug(f.cliente)]||{}; m.set(f.cliente, g.tel||f.tel||''); }); return [...m.entries()]; },
-  refrescar(){ const h=JSON.stringify((window.PASEGA_FACS&&window.PASEGA_FACS()||[]).length); if(h!==this._h){ this._h=h; render(); } },
+  refrescar(){ const L=(window.PASEGA_FACS&&window.PASEGA_FACS())||[]; const h=L.length+'|'+L.filter(x=>x.p).map(x=>x.d+':'+x.p).join(','); if(h!==this._h){ this._h=h; render(); } },
   subir(){ $('#file').click(); },
   info(){ return S.rep&&S.rep.filas ? {fecha:S.rep.fechaReporte, n:S.rep.filas.length, archivo:S.rep.archivo||'', cuadra:S.rep.cuadra, total:S.rep.totalReporte, edad:diffDays(HOY,S.rep.fechaReporte)} : null; },
   // Lee el Excel y devuelve qué pasó; si es más antiguo que el actual, queda pendiente de confirmar

@@ -9,8 +9,9 @@
     {
       m: 'fin',
       n: 'Finanzas',
-      nota: 'Ve ventas, costos y márgenes',
+      nota: 'Ve ventas, costos y márgenes (sin editar)',
       subs: [
+        ['fin.clientes', 'Clientes (facturas y boletas)'],
         ['fin.resumen', 'Resumen'],
         ['fin.vendedores', 'Vendedores y comisiones'],
         ['fin.rentabilidad', 'Rentabilidad'],
@@ -21,7 +22,7 @@
     {
       m: 'prod',
       n: 'Productos',
-      nota: 'Ve ventas y costos (con ellos se calcula el stock)',
+      nota: 'Ve todo Productos con costos, sin editar',
       subs: [
         ['prod.stock', 'Stock'],
         ['prod.ventas', 'Ventas por producto'],
@@ -33,7 +34,7 @@
     {
       m: 'ped',
       n: 'Pedidos',
-      nota: 'Ve stock y último precio de venta, nunca costos',
+      nota: 'Crea sus pedidos y cotizaciones; ve stock y último precio, nunca costos',
       subs: [
         ['ped.pedidos', 'Pedidos'],
         ['ped.cotizaciones', 'Cotizaciones'],
@@ -41,9 +42,24 @@
       ]
     },
     {
+      m: 'verprod',
+      n: 'Consulta de productos (solo ver)',
+      nota: 'Stock y catálogo en PDF, sin costos y sin poder editar nada',
+      subs: [
+        ['verprod.stock', 'Stock'],
+        ['verprod.catalogo', 'Catálogo en PDF']
+      ]
+    },
+    {
       m: 'cob',
       n: 'Cobranzas',
-      nota: 'Cuentas por cobrar y gestiones',
+      nota: 'Cuentas por cobrar de todos: registra gestiones y sube su reporte',
+      subs: []
+    },
+    {
+      m: 'cobven',
+      n: 'Cobranzas de sus clientes (solo ver)',
+      nota: 'Ve las deudas de sus propios clientes y les envía el estado de cuenta; no ve las de otros vendedores',
       subs: []
     },
     {
@@ -51,20 +67,14 @@
       n: 'Facturación (En desarrollo)',
       nota: 'Módulo en desarrollo: pruebas de emisión electrónica SUNAT',
       subs: []
-    },
-    {
-      m: 'carga',
-      n: 'Cargar datos',
-      nota: 'Subir comprobantes, reportes, catálogo y respaldos; ve ventas y costos',
-      subs: []
     }
   ];
 
   const TODOS = PERMISOS.flatMap((g) => [g.m, ...g.subs.map((s) => s[0])]);
 
   const ROLES_BASE = [
-    { id: 'vendedor', nombre: 'Vendedor', permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones'] },
-    { id: 'jefe-ventas', nombre: 'Jefe de ventas', permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones', 'pedtodos', 'cob'] },
+    { id: 'vendedor', nombre: 'Vendedor', ver: 2, permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones', 'verprod', 'verprod.catalogo', 'cobven'] },
+    { id: 'jefe-ventas', nombre: 'Jefe de ventas', permisos: ['ped', 'ped.pedidos', 'ped.cotizaciones', 'pedtodos', 'verprod', 'verprod.stock', 'verprod.catalogo', 'cob'] },
     { id: 'cobranzas', nombre: 'Cobranzas', permisos: ['cob'] },
     { id: 'almacen', nombre: 'Almacén', permisos: ['prod', 'prod.stock', 'prod.catalogo'] }
   ];
@@ -1063,29 +1073,45 @@
               const base = A.rolesLocales();
               for (let i = 0; i < base.length; i++) {
                 const r = base[i];
-                await activeDb.doc('roles/' + r.id).set({
-                  nombre: r.nombre,
-                  permisos: normalizar(r.permisos)
-                });
+                await activeDb.doc('roles/' + r.id).set(
+                  Object.assign({ nombre: r.nombre, permisos: normalizar(r.permisos) }, r.ver ? { ver: r.ver } : {})
+                );
               }
             } catch (e) {
               cb(null, e.message || String(e));
             }
             return;
           }
-          cb(s.docs.map((d) => Object.assign({ id: d.id }, d.data())));
+          const lista = s.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+          if (A.esAdmin() && !A._actualizado) {
+            A._actualizado = true;
+            for (let i = 0; i < ROLES_BASE.length; i++) {
+              const b = ROLES_BASE[i];
+              if (!b.ver) continue;
+              const r = lista.find((x) => x.id === b.id);
+              if (!r || (r.ver || 1) < b.ver) {
+                A.guardarRol({ id: b.id, nombre: r ? r.nombre : b.nombre, permisos: b.permisos, ver: b.ver })
+                  .catch((e) => console.warn('rol', b.id, e));
+              }
+            }
+          }
+          cb(lista);
         },
         (e) => cb(null, e.message || String(e))
       );
     },
-    async guardarRol({ id, nombre, permisos }) {
+    async guardarRol({ id, nombre, permisos, ver }) {
       if (!activeDb) throw new Error('Sin conexión a Supabase.');
       const normPerms = normalizar(permisos);
-      await activeDb.doc('roles/' + id).set({
-        nombre,
-        permisos: normPerms,
-        modificado: new Date().toISOString()
-      });
+      const prev = ver
+        ? null
+        : await activeDb.doc('roles/' + id).get().then((d) => (d.exists ? d.data().ver : null)).catch(() => null);
+      await activeDb.doc('roles/' + id).set(
+        Object.assign(
+          { nombre, permisos: normPerms, modificado: new Date().toISOString() },
+          ver || prev ? { ver: ver || prev } : {}
+        )
+      );
       const us = await activeDb.collection('usuarios').where('rol', '==', id).get();
       for (let i = 0; i < us.docs.length; i++) {
         const uDoc = us.docs[i];
@@ -1101,7 +1127,7 @@
       if (!activeDb) throw new Error('Sin conexión a Supabase.');
       await activeDb.doc('roles/' + id).delete();
     },
-    async crearUsuario({ email, password, nombre, rol, rolNombre, modulos }) {
+    async crearUsuario({ email, password, nombre, rol, rolNombre, modulos, vendedor, vendKey }) {
       const token = await A.getAccessToken();
       if (!token) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
       const resp = await fetch('/api/admin/users', {
@@ -1117,7 +1143,9 @@
           nombre,
           rol,
           rolNombre,
-          modulos: rol === 'admin' ? TODOS.slice() : normalizar(modulos)
+          modulos: rol === 'admin' ? TODOS.slice() : normalizar(modulos),
+          vendedor: vendedor || '',
+          vendKey: vendKey || ''
         })
       });
       const data = await resp.json().catch(() => ({}));
@@ -1281,6 +1309,7 @@
           if (
             n.activo === false ||
             n.rol !== A.perfil.rol ||
+            (n.vendKey || '') !== (A.perfil.vendKey || '') ||
             JSON.stringify(n.modulos || []) !== JSON.stringify(A.perfil.modulos || [])
           ) {
             window.location.reload();

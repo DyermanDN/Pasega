@@ -166,6 +166,8 @@ module.exports = async (req, res) => {
       const rol = String(body.rol || '').trim();
       const rolNombre = String(body.rolNombre || '').trim();
       const modulos = Array.isArray(body.modulos) ? body.modulos.map(String) : [];
+      const vendedor = String(body.vendedor || '').trim();
+      const vendKey = String(body.vendKey || '').trim();
 
       if (!nombre) return sendJson(res, 400, { error: 'Escribe el nombre.' });
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return sendJson(res, 400, { error: 'Escribe un correo válido.' });
@@ -222,6 +224,8 @@ module.exports = async (req, res) => {
         rol,
         rolNombre: rol === 'admin' ? 'Administrador' : (rolNombre || rol),
         modulos,
+        vendedor,
+        vendKey,
         activo: true,
         creado: now,
         creadoPor: ctx.caller.id
